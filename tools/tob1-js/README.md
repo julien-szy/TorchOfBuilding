@@ -1,4 +1,4 @@
-# tob1
+# @tlidpscalc/tob1
 
 Read and write **TOB1 share codes**, the build codes for Torchlight: Infinite that
 [TorchOfBuilding](https://github.com/tlidpscalc/TorchOfBuilding), TLI Companion's build planner and tli-dps-calc
@@ -25,20 +25,20 @@ independent JavaScript implementation written from those documents: it shares no
 ## Status
 
 This folder, `tools/tob1-js`, sits in TorchOfBuilding's repository but is separate from the app: the C++ build
-does not use it, and it has its own `package.json` and tests. Version 0.2.0, not yet on npm. Until it is, build it
-here (`npm install && npm run build`) and depend on the folder (`"tob1": "file:path/to/tools/tob1-js"`), or copy
-the conformance files you need.
+does not use it, and it has its own `package.json` and tests. Version 0.2.0, published on npm as
+`@tlidpscalc/tob1` once released. Until then, build it here (`npm install && npm run build`) and depend on the
+folder (`"@tlidpscalc/tob1": "file:path/to/tools/tob1-js"`), or copy the conformance files you need.
 
 Once published:
 
 ```sh
-npm install tob1
+npm install @tlidpscalc/tob1
 ```
 
 ## Usage
 
 ```ts
-import { decode, encode } from "tob1";
+import { decode, encode } from "@tlidpscalc/tob1";
 
 const result = decode(pastedText);
 if (result.ok) {
@@ -53,14 +53,14 @@ const code = encode({ schema: 1, skills: {}, items: [], config: { flags: [], var
 CommonJS works the same way:
 
 ```js
-const { decode, encode } = require("tob1");
+const { decode, encode } = require("@tlidpscalc/tob1");
 ```
 
 In the browser, through any bundler (Vite, webpack, esbuild...), or straight from a CDN:
 
 ```html
 <script type="module">
-  import { decode } from "https://esm.sh/tob1";
+  import { decode } from "https://esm.sh/@tlidpscalc/tob1";
   console.log(decode(document.querySelector("textarea").value));
 </script>
 ```
@@ -81,7 +81,7 @@ It reads in one of two modes, chosen with `compat`:
 | | Strict (default) | `{ compat: "0.10.0" }` |
 |---|---|---|
 | Matches | TorchOfBuilding after 0.10.0 | TorchOfBuilding 0.10.0 (Qt `qUncompress`) |
-| Declared length | must equal the JSON's length, and not be 0 | only a size hint (`declaredLength` and `jsonBytes` tell you both) |
+| Declared length | must equal the JSON's length, not be 0, and be at most 16 MiB | only a size hint, whatever its value (`declaredLength` and `jsonBytes` tell you both) |
 | Code length | at most `MAX_CODE_CHARS` (262,144 characters, tag included, whitespace removed), checked before decoding | no limit |
 | Build field | the object needs at least one of `BUILD_FIELDS` | not checked |
 
@@ -92,7 +92,8 @@ Both modes:
   mode;
 - ignore bytes after the end of the zlib stream;
 - check the Adler-32 checksum;
-- cap the JSON at 16 MiB, before inflating (declared length) and while inflating (zlib bombs stop there).
+- drop a dangling last base64 character (a 4n+1 length), as Qt does;
+- cap the inflated JSON at 16 MiB (zlib bombs stop there).
 
 What it refuses (`error`):
 
@@ -100,9 +101,9 @@ What it refuses (`error`):
 |---|---|
 | `not-tob1` | no `TOB1:` tag (it is case-sensitive), or not a string |
 | `too-long` | strict: the code is over `MAX_CODE_CHARS` |
-| `bad-base64` | characters outside URL-safe base64, or a length no encoder writes |
+| `bad-base64` | characters outside URL-safe base64 |
 | `too-short` | fewer than 5 bytes after decoding base64 |
-| `too-large` | declared length over 16 MiB, or the JSON inflates past it |
+| `too-large` | the JSON inflates past 16 MiB, or (strict) the declared length is over it |
 | `bad-length` | strict: the declared length is 0 or differs from the JSON's length |
 | `bad-zlib` | not a complete zlib stream, or a wrong Adler-32 checksum |
 | `bad-json` | not UTF-8 JSON |
@@ -140,7 +141,7 @@ Cells are `[column, row]`, 0-based, column 0 on the left and row 0 at the top, a
 is 6 × 6 with rows of 2, 4, 6, 6, 4, 2 usable cells, centred.
 
 ```ts
-import { shapeCells, onBoard, slateCells, fromGameLog, netherKingCells, netherKingRotation } from "tob1";
+import { shapeCells, onBoard, slateCells, fromGameLog, netherKingCells, netherKingRotation } from "@tlidpscalc/tob1";
 
 shapeCells("L", 1, [2, 1], false); // [[4,1], [3,1], [2,1], [2,2]]  (order not significant)
 onBoard(0, 0);                     // false: row 0 has only columns 2-3
@@ -187,7 +188,7 @@ share-code cases against your own decoder in either mode (`--mode strict` or `--
 it checks its own small one, on stock zlib, which passes all of them in both modes. The files are also exported from the package:
 
 ```js
-import cases from "tob1/conformance/share-codes.json" with { type: "json" };
+import cases from "@tlidpscalc/tob1/conformance/share-codes.json" with { type: "json" };
 ```
 
 ## What this library does not do

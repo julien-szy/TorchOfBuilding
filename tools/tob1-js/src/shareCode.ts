@@ -46,11 +46,11 @@ export type DecodeError =
   | "not-tob1"
   /** Longer than `MAX_CODE_CHARS` (strict mode only). */
   | "too-long"
-  /** Not base64url text (the standard alphabet's + and / are refused too), or a length no encoder writes. */
+  /** Not base64url text (the standard alphabet's + and / are refused too). */
   | "bad-base64"
   /** Fewer than 5 bytes: no room for the length and a zlib stream. */
   | "too-short"
-  /** The declared length, or the inflated JSON, is over the size limit. */
+  /** The inflated JSON is over the size limit, or (strict mode) the declared length is. */
   | "too-large"
   /** Strict mode: the declared length is 0 or differs from the inflated JSON's length. */
   | "bad-length"
@@ -112,9 +112,10 @@ const B64_INDEX = (() => {
 
 // Our own base64url so the lib needs neither atob/btoa nor Buffer.
 const fromB64Url = (text: string): Uint8Array | undefined => {
-  const s = text.replace(/={1,2}$/, "");
-  // 4n+1 characters cannot come from a base64 encoder.
-  if (!B64URL.test(s) || s.length % 4 === 1) return undefined;
+  let s = text.replace(/={1,2}$/, "");
+  if (!B64URL.test(s)) return undefined;
+  // 4n+1 characters cannot come from an encoder; like Qt, drop the dangling character (6 bits, no whole byte).
+  if (s.length % 4 === 1) s = s.slice(0, -1);
   const out = new Uint8Array(Math.floor((s.length * 3) / 4));
   let bits = 0;
   let acc = 0;
@@ -242,7 +243,8 @@ export function decode<T = Build>(code: string, options: DecodeOptions = {}): De
   if (raw === undefined) return { ok: false, error: "bad-base64" };
   if (raw.length < 5) return { ok: false, error: "too-short" };
   const declaredLength = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, false);
-  if (declaredLength > max) return { ok: false, error: "too-large" };
+  // 0.10.0 takes the declared length as a hint only, even past the limit; the inflated size is capped anyway.
+  if (strict && declaredLength > max) return { ok: false, error: "too-large" };
   if (strict && declaredLength === 0) return { ok: false, error: "bad-length" };
   const text = inflateBounded(raw.subarray(4), declaredLength, max);
   if (text === "too-large" || text === "bad-zlib") return { ok: false, error: text };

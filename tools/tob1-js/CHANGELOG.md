@@ -9,9 +9,13 @@ After review by TorchOfBuilding's developer:
   and an object needs a build field (`requireBuildField` now defaults to true).
 - `{ compat: "0.10.0" }` keeps the 0.10.0 reading: the declared length as a hint, no code length limit, no
   build-field check.
+- In "0.10.0" mode a declared length over 16 MiB is only a hint too (the inflated JSON is still capped).
+- A dangling last base64 character (a 4n+1 length) is dropped, as Qt does, instead of refusing the code.
 - `+` and `/` are refused in both modes (Qt's URL-safe base64 refuses them). `=` padding is still accepted.
 - `slateCells`: a Space Rift is read at rotation 0 whatever is stored, and `shape: "Z"` as `S` with `flip`
   toggled.
+- Package `@tlidpscalc/tob1`, ready for npm: repository, homepage and bugs point at TorchOfBuilding;
+  author Snoopiisz, contributor Gdefiled.
 - Conformance set version 2: each case gives its result in both modes; new cases for a declared length of 0, a
   code over 256K characters, Space Rift and Z slates; `conformance/run.py --mode`.
 

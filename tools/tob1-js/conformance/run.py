@@ -39,13 +39,15 @@ def decode(code: str, strict: bool = True) -> dict:
         body = body[:-2]
     elif body.endswith("="):
         body = body[:-1]
-    if len(body) % 4 == 1 or any(c not in URL_SAFE for c in body):
+    if any(c not in URL_SAFE for c in body):
         raise ValueError("bad-base64")
+    if len(body) % 4 == 1:  # like Qt, drop a dangling last character
+        body = body[:-1]
     raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
     if len(raw) < 5:
         raise ValueError("too-short")
     (size,) = struct.unpack(">I", raw[:4])
-    if size > MAX_JSON:
+    if strict and size > MAX_JSON:
         raise ValueError("too-large")
     if strict and size == 0:
         raise ValueError("bad-length")

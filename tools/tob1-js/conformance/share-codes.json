@@ -3,9 +3,9 @@
  "version": 2,
  "about": [
   "Each case is a code and, for each reading mode, what a reader should do with it: 'accept' (it decodes to `build`) or 'reject'.",
-  "`strict` is TorchOfBuilding after 0.10.0: the declared length equals the JSON's length and is not 0, the code is at most 262,144 characters (tag included, whitespace removed), the JSON is at most 16 MiB, and the object has at least one of `buildFields`.",
-  "`0.10.0` is TorchOfBuilding 0.10.0 (Qt qUncompress): the declared length is only a size hint, no code length limit, no build-field check.",
-  "In both modes: whitespace is dropped, only the URL-safe base64 alphabet is read ('=' padding is accepted), bytes after the zlib stream are ignored, and the Adler-32 is checked.",
+  "`strict` is TorchOfBuilding after 0.10.0: the declared length equals the JSON's length, is not 0 and is at most 16 MiB, the code is at most 262,144 characters (tag included, whitespace removed), the JSON is at most 16 MiB, and the object has at least one of `buildFields`.",
+  "`0.10.0` is TorchOfBuilding 0.10.0 (Qt qUncompress): the declared length is only a size hint whatever its value, no code length limit, no build-field check.",
+  "In both modes: whitespace is dropped, only the URL-safe base64 alphabet is read ('=' padding is accepted, a dangling last character is dropped as Qt does), bytes after the zlib stream are ignored, and the Adler-32 is checked.",
   "Compare decoded objects (deep equality), never code strings: two correct zlib level 9 encoders can write different bytes.",
   "`error` is the reason this library gives; other tools only need to reject."
  ],
@@ -837,15 +837,17 @@
   },
   {
    "id": "bad-base64-length",
-   "description": "4n+1 characters, which no base64 encoder writes.",
+   "description": "4n+1 characters, which no encoder writes. Qt drops the dangling last character, leaving the spec example, which has no build field.",
    "code": "TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPUA",
+   "build": {
+    "name": "x"
+   },
    "strict": {
     "expect": "reject",
-    "error": "bad-base64"
+    "error": "not-a-build"
    },
    "0.10.0": {
-    "expect": "reject",
-    "error": "bad-base64"
+    "expect": "accept"
    }
   },
   {
@@ -876,15 +878,19 @@
   },
   {
    "id": "declared-too-large",
-   "description": "A declared length of 4 GiB − 1, over the 16 MiB limit, before any inflating.",
+   "description": "A declared length of 4 GiB − 1, over the 16 MiB limit: strict readers refuse it before inflating; 0.10.0 takes it as a hint and opens the small JSON.",
    "code": "TOB1:_____3jaq1Yqzs7MySlWsqqu1VHKLEnNLVayio7VUUrOz0vLTAcJ1wIA6OUMnQ",
+   "build": {
+    "skills": {},
+    "items": [],
+    "config": {}
+   },
    "strict": {
     "expect": "reject",
     "error": "too-large"
    },
    "0.10.0": {
-    "expect": "reject",
-    "error": "too-large"
+    "expect": "accept"
    }
   },
   {
