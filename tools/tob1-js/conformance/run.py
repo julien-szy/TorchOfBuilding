@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Run the TOB1 share-code conformance set against any Python decoder.
 
-    python conformance/run.py                 # checks the small permissive decoder below (stock zlib)
-    python conformance/run.py mymodule:decode # checks your own: decode(code) returns a dict, or raises to refuse
+    python conformance/run.py                          # checks the small decoder below, strict mode
+    python conformance/run.py --mode 0.10.0            # the same decoder, read like TorchOfBuilding 0.10.0
+    python conformance/run.py mymodule:decode          # checks your own decoder against the strict results
+    python conformance/run.py mymodule:decode --mode 0.10.0
 
-Accepted cases are compared as parsed objects, never as code strings. Cases tagged "permissive" are the ones
-TorchOfBuilding 0.10.x opens and the strict sample decoders of share-code-format.md refuse; they are reported
-separately so a strict reader can see exactly where it differs.
+Your decode(code) returns the build as a dict, or raises to refuse. Accepted cases are compared as parsed
+objects, never as code strings.
+
+Modes: "strict" is TorchOfBuilding after 0.10.0 (exact declared length, not 0; at most 262,144 characters; a build
+field required). "0.10.0" reads like TorchOfBuilding 0.10.0 (the declared length is only a hint; no code length
+limit; no build-field check). Both drop whitespace, read only URL-safe base64, ignore bytes after the zlib stream
+and cap the JSON at 16 MiB.
 """
 import base64
 import importlib
@@ -18,15 +24,22 @@ import zlib
 
 TAG = "TOB1:"
 MAX_JSON = 16 * 1024 * 1024
+MAX_CODE_CHARS = 256 * 1024
+URL_SAFE = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
 
-def decode(code: str) -> dict:
-    """A permissive decoder: the declared length is a hint, bytes after the zlib stream are ignored."""
+def decode(code: str, strict: bool = True) -> dict:
     code = "".join(code.split())
+    if strict and len(code) > MAX_CODE_CHARS:
+        raise ValueError("too-long")
     if not code.startswith(TAG):
         raise ValueError("not-tob1")
-    body = code[len(TAG):].rstrip("=").replace("+", "-").replace("/", "_")
-    if len(body) % 4 == 1 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in body):
+    body = code[len(TAG):]
+    if body.endswith("=="):
+        body = body[:-2]
+    elif body.endswith("="):
+        body = body[:-1]
+    if len(body) % 4 == 1 or any(c not in URL_SAFE for c in body):
         raise ValueError("bad-base64")
     raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
     if len(raw) < 5:
@@ -34,6 +47,8 @@ def decode(code: str) -> dict:
     (size,) = struct.unpack(">I", raw[:4])
     if size > MAX_JSON:
         raise ValueError("too-large")
+    if strict and size == 0:
+        raise ValueError("bad-length")
     d = zlib.decompressobj()
     try:
         text = d.decompress(raw[4:], MAX_JSON + 1)
@@ -43,39 +58,50 @@ def decode(code: str) -> dict:
         raise ValueError("too-large")
     if not d.eof:
         raise ValueError("bad-zlib")
+    if strict and len(text) != size:
+        raise ValueError("bad-length")
     try:
         build = json.loads(text.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ValueError("bad-json")
     if not isinstance(build, dict):
         raise ValueError("not-object")
+    if strict and not BUILD_FIELDS.intersection(build):
+        raise ValueError("not-a-build")
     return build
 
 
+SET = json.loads((pathlib.Path(__file__).parent / "share-codes.json").read_text("utf-8"))
+BUILD_FIELDS = set(SET["buildFields"])
+
+
 def main() -> int:
-    fn = decode
-    if len(sys.argv) > 1:
-        mod, _, name = sys.argv[1].partition(":")
+    args = sys.argv[1:]
+    mode = "strict"
+    if "--mode" in args:
+        i = args.index("--mode")
+        mode = args[i + 1]
+        del args[i:i + 2]
+    if mode not in ("strict", "0.10.0"):
+        print("--mode is strict or 0.10.0")
+        return 2
+    if args:
+        mod, _, name = args[0].partition(":")
         fn = getattr(importlib.import_module(mod), name or "decode")
-    cases = json.loads((pathlib.Path(__file__).parent / "share-codes.json").read_text("utf-8"))["cases"]
-    failed = []
+    else:
+        fn = lambda code: decode(code, strict=mode == "strict")  # noqa: E731
+    cases = SET["cases"]
+    failed = 0
     for c in cases:
+        want = c[mode]
         try:
             got, err = fn(c["code"]), None
         except Exception as e:  # a refusal
             got, err = None, e
-        if c["expect"] == "accept":
-            ok = err is None and got == c["build"]
-        else:
-            ok = err is not None
-        if not ok:
-            failed.append(c)
-        mark = "ok  " if ok else "FAIL"
-        tags = f" [{', '.join(c['tags'])}]" if c.get("tags") else ""
-        print(f"{mark} {c['expect']:6} {c['id']}{tags}" + ("" if ok else f"  ({err or 'accepted'})"))
-    print(f"\n{len(cases) - len(failed)}/{len(cases)} passed")
-    if failed and all("permissive" in c.get("tags", []) or "lenient" in c.get("tags", []) for c in failed):
-        print("Only permissive/lenient cases failed: a strict reader, but it refuses codes TorchOfBuilding opens.")
+        ok = (err is None and got == c["build"]) if want["expect"] == "accept" else err is not None
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {want['expect']:6} {c['id']}" + ("" if ok else f"  ({err or 'accepted'})"))
+    print(f"\n{mode}: {len(cases) - failed}/{len(cases)} passed")
     return 1 if failed else 0
 
 

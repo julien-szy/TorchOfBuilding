@@ -242,7 +242,9 @@ export function netherKingCells(
 
 /**
  * The cells of a slate from the build JSON, or `undefined` when it is not placed (no `cell`) or its shape is
- * unknown. Nether King slates use `divinity` (default Judgment), `rotation` and the `branded` count.
+ * unknown. Nether King slates use `divinity` (default Judgment), `rotation` and the `branded` count. As
+ * TorchOfBuilding reads them: a Space Rift is always at rotation 0, whatever is stored, and `shape: "Z"` is `S`
+ * with `flip` toggled.
  */
 export function slateCells(slate: Slate): Cell[] | undefined {
   const cell = slate.cell;
@@ -253,7 +255,14 @@ export function slateCells(slate: Slate): Cell[] | undefined {
     const brands = Array.isArray(slate.branded) ? slate.branded.length : 0;
     return netherKingCells(d, at, Number(slate.rotation ?? 0), brands);
   }
-  return shapeCells(String(slate.shape ?? ""), Number(slate.rotation ?? 0), at, slate.flip === true);
+  let shape = String(slate.shape ?? "");
+  let flip = slate.flip === true;
+  if (shape === "Z") {
+    shape = "S";
+    flip = !flip;
+  }
+  const rotation = shape === "Space Rift" ? 0 : Number(slate.rotation ?? 0);
+  return shapeCells(shape, rotation, at, flip);
 }
 
 // ---------------- Game log ----------------

@@ -46,8 +46,19 @@ const UNICODE = {
   tlicompanion: { note: "a tool's own key, kept by every reader" },
 };
 
-const accept = (id, description, c, build, extra = {}) => ({ id, description, code: c, expect: "accept", build, ...extra });
-const reject = (id, description, c, error, extra = {}) => ({ id, description, code: c, expect: "reject", error, ...extra });
+// `strict` and `v0100` are "accept" or the error this library gives.
+const result = (r) => (r === "accept" ? { expect: "accept" } : { expect: "reject", error: r });
+const kase = (id, description, c, build, strict, v0100 = strict, extra = {}) => ({
+  id,
+  description,
+  code: c,
+  ...(build !== undefined ? { build } : {}),
+  strict: result(strict),
+  "0.10.0": result(v0100),
+  ...extra,
+});
+const accept = (id, description, c, build, extra) => kase(id, description, c, build, "accept", "accept", extra);
+const reject = (id, description, c, error) => kase(id, description, c, undefined, error, error);
 
 const minJ = json(MINIMAL);
 const minZ = z9(minJ);
@@ -62,36 +73,48 @@ const minCode = code(MINIMAL);
 const wrapped = `  ${minCode.slice(0, 3)}\n${minCode.slice(3, 40)}\r\n\t${minCode.slice(40, 90)} ${minCode.slice(90)}\n`;
 const b64 = minCode.slice(TAG.length);
 const std = b64.replace(/-/g, "+").replace(/_/g, "/");
+if (std === b64) throw new Error("the minimal build's code has no - or _: pick another build for standard-alphabet");
+
+// A valid build whose code is over 256K characters: hardly compressible text from a fixed pseudo-random sequence.
+let seed = 12345;
+const noise = Buffer.alloc(200_000);
+for (let i = 0; i < noise.length; i++) noise[i] = (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24;
+const LONG = { skills: {}, items: [], config: {}, _comment: noise.toString("base64") };
+const longCode = code(LONG);
+const MAX_CODE_CHARS = 256 * 1024;
+if (longCode.length <= MAX_CODE_CHARS) throw new Error(`long code is only ${longCode.length} characters`);
 
 const shareCodes = {
   format: "tob1-conformance/share-codes",
-  version: 1,
+  version: 2,
   about: [
-    "Each case is a code and what a reader should do with it: expect 'accept' with the decoded `build`, or 'reject'.",
+    "Each case is a code and, for each reading mode, what a reader should do with it: 'accept' (it decodes to `build`) or 'reject'.",
+    "`strict` is TorchOfBuilding after 0.10.0: the declared length equals the JSON's length and is not 0, the code is at most 262,144 characters (tag included, whitespace removed), the JSON is at most 16 MiB, and the object has at least one of `buildFields`.",
+    "`0.10.0` is TorchOfBuilding 0.10.0 (Qt qUncompress): the declared length is only a size hint, no code length limit, no build-field check.",
+    "In both modes: whitespace is dropped, only the URL-safe base64 alphabet is read ('=' padding is accepted), bytes after the zlib stream are ignored, and the Adler-32 is checked.",
     "Compare decoded objects (deep equality), never code strings: two correct zlib level 9 encoders can write different bytes.",
     "`error` is the reason this library gives; other tools only need to reject.",
-    "`requireBuildField` is what a reader that refuses objects with none of the build fields (TorchOfBuilding after 0.10.x) should do.",
-    "Cases tagged 'permissive' are accepted by TorchOfBuilding 0.10.x (Qt qUncompress) but rejected by the strict sample decoders in share-code-format.md.",
-    "Cases tagged 'lenient' are accepted by the spec's sample decoders; a stricter reader may refuse them.",
   ],
   buildFields: [
     "skills", "items", "inventory", "equipped", "traits", "hero", "talents", "pactspirits", "slates",
     "hero_memories", "config", "character_level", "follower", "loadouts",
   ],
   cases: [
-    accept("spec-example", "The example code from share-code-format.md, made by TorchOfBuilding.", "TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU", { name: "x" }, { requireBuildField: "reject" }),
+    kase("spec-example", "The example code from share-code-format.md. It has no build field: strict readers refuse it unless that check is off.", "TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU", { name: "x" }, "not-a-build", "accept", { withoutBuildFieldCheck: "accept" }),
     accept("minimal-build", "The minimal build of build-format.md §15.", minCode, MINIMAL),
     accept("empty-build", "A new, empty build: skills, items and config.", code(EMPTY), EMPTY),
     accept("unicode", "Non-ASCII text and a tool's own top-level key, which readers keep.", code(UNICODE), UNICODE),
     accept("whitespace", "The minimal build wrapped across lines with spaces, tabs and CRLF.", wrapped, MINIMAL),
-    accept("padding", "Base64 with '=' padding.", TAG + b64 + "=".repeat((4 - (b64.length % 4)) % 4), MINIMAL, { tags: ["lenient"] }),
-    accept("standard-alphabet", "Base64 with '+' and '/' in place of '-' and '_'.", TAG + std, MINIMAL, { tags: ["lenient"] }),
-    accept("length-too-small", "The declared length is 1; the JSON is longer.", pack(1, minZ), MINIMAL, { tags: ["permissive"] }),
-    accept("length-too-large", "The declared length is 1,000,000; the JSON is shorter.", pack(1_000_000, minZ), MINIMAL, { tags: ["permissive"] }),
-    accept("trailing-bytes", "Bytes after the end of the zlib stream.", pack(minJ.length, Buffer.concat([minZ, Buffer.from("trailing garbage")])), MINIMAL, { tags: ["permissive"] }),
-    accept("trailing-and-wrong-length", "Trailing bytes and a wrong declared length together.", pack(7, Buffer.concat([emptyZ, Buffer.from([0, 0, 0, 0, 0xff])])), EMPTY, { tags: ["permissive"] }),
+    accept("padding", "Base64 with '=' padding.", TAG + b64 + "=".repeat((4 - (b64.length % 4)) % 4), MINIMAL),
+    accept("trailing-bytes", "Bytes after the end of the zlib stream.", pack(minJ.length, Buffer.concat([minZ, Buffer.from("trailing garbage")])), MINIMAL),
     accept("level-1", "A stream compressed at level 1: any valid zlib stream decodes.", pack(minJ.length, deflateSync(minJ, { level: 1 })), MINIMAL),
+    kase("length-too-small", "The declared length is 1; the JSON is longer.", pack(1, minZ), MINIMAL, "bad-length", "accept"),
+    kase("length-too-large", "The declared length is 1,000,000; the JSON is shorter.", pack(1_000_000, minZ), MINIMAL, "bad-length", "accept"),
+    kase("length-zero", "The declared length is 0. The 0.10.0 result is this library's reading of a size hint, not checked in TorchOfBuilding 0.10.0.", pack(0, minZ), MINIMAL, "bad-length", "accept"),
+    kase("trailing-and-wrong-length", "Trailing bytes and a wrong declared length together.", pack(7, Buffer.concat([emptyZ, Buffer.from([0, 0, 0, 0, 0xff])])), EMPTY, "bad-length", "accept"),
+    kase("too-long", `A valid build whose code is ${longCode.length} characters, over the strict limit of 262,144.`, longCode, LONG, "too-long", "accept"),
 
+    reject("standard-alphabet", "Base64 with '+' and '/' in place of '-' and '_': Qt's URL-safe mode refuses them.", TAG + std, "bad-base64"),
     reject("empty", "An empty string.", "", "not-tob1"),
     reject("no-tag", "Base64 without the tag.", b64, "not-tob1"),
     reject("wrong-tag", "A different version tag.", "TOB2:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU", "not-tob1"),
@@ -191,7 +214,7 @@ for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) if (onBoard(c, r)) usabl
 
 const slates = {
   format: "tob1-conformance/slates",
-  version: 1,
+  version: 2,
   about: [
     "Cells are [column, row], 0-based, column 0 on the left and row 0 at the top. Compare cell lists as sets.",
     "Cases with source 'spec' are the examples of TorchOfBuilding's slate-placement.md; 'derived' cases follow its rules and were not checked in TorchOfBuilding itself.",
@@ -224,6 +247,14 @@ const slates = {
     ],
     baseIds: { 394004: "Judgment", 394005: "Contamination", 394006: "Banishment" },
   },
+  slateCells: [
+    { slate: { kind: "legendary", shape: "Space Rift", rotation: 1, cell: [2, 0] }, cells: shapeCells("Space Rift", 0, [2, 0], false), note: "a Space Rift is read at rotation 0 whatever is stored" },
+    { slate: { kind: "legendary", shape: "Space Rift", rotation: 3, flip: false, cell: [3, 0] }, cells: shapeCells("Space Rift", 0, [3, 0], false), note: "a Space Rift is read at rotation 0 whatever is stored" },
+    { slate: { kind: "god", shape: "Z", rotation: 0, flip: false, cell: [1, 2] }, cells: shapeCells("S", 0, [1, 2], true), note: "Z is S with flip toggled" },
+    { slate: { kind: "god", shape: "Z", rotation: 0, flip: true, cell: [1, 2] }, cells: shapeCells("S", 0, [1, 2], false), note: "Z is S with flip toggled" },
+    { slate: { kind: "god", shape: "Z", rotation: 1, flip: false, cell: [2, 1] }, cells: shapeCells("S", 1, [2, 1], true), note: "Z is S with flip toggled" },
+    { slate: { kind: "god", shape: "L", rotation: 1, flip: true, cell: [2, 1] }, cells: [[2, 1], [2, 2], [3, 2], [4, 2]], note: "spec example, through slateCells" },
+  ],
   gameLog: [
     {
       index: 34, shapeId: 1030, direction: 1,
@@ -239,6 +270,7 @@ const slates = {
 const spec = slates.gameLog[0];
 const check = fromGame(spec.index, 103, spec.direction);
 if (!check || JSON.stringify(check.placement) !== JSON.stringify(spec.placement)) throw new Error("generator disagrees with the spec example");
+if (JSON.stringify(sortCells(slates.slateCells[2].cells)) !== JSON.stringify(sortCells([[1, 2], [2, 2], [2, 3], [3, 3]]))) throw new Error("Z");
 for (const s of slates.shapeCells) if (!same(shapeCells(s.shape, s.rotation, s.cell, s.flip), s.cells)) throw new Error(`shapeCells ${JSON.stringify(s)}`);
 if (usable.length !== 24) throw new Error("board");
 

@@ -8,7 +8,8 @@ use to move builds between them.
 TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU   →   {"name":"x"}
 ```
 
-- `decode` / `encode`, as permissive as TorchOfBuilding and safe against hostile codes. Never throws.
+- `decode` / `encode`, as strict as TorchOfBuilding's next version by default, or as permissive as 0.10.0 on
+  request, and safe against hostile codes either way. Never throws.
 - Divinity slate placement: board cells from `shape` / `cell` / `rotation` / `flip`, Nether King slates, and
   slates read from the game log.
 - TypeScript types for the build JSON.
@@ -24,7 +25,7 @@ independent JavaScript implementation written from those documents: it shares no
 ## Status
 
 This folder, `tools/tob1-js`, sits in TorchOfBuilding's repository but is separate from the app: the C++ build
-does not use it, and it has its own `package.json` and tests. Version 0.1.0, not yet on npm. Until it is, build it
+does not use it, and it has its own `package.json` and tests. Version 0.2.0, not yet on npm. Until it is, build it
 here (`npm install && npm run build`) and depend on the folder (`"tob1": "file:path/to/tools/tob1-js"`), or copy
 the conformance files you need.
 
@@ -60,7 +61,7 @@ In the browser, through any bundler (Vite, webpack, esbuild...), or straight fro
 ```html
 <script type="module">
   import { decode } from "https://esm.sh/tob1";
-  console.log(decode("TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU"));
+  console.log(decode(document.querySelector("textarea").value));
 </script>
 ```
 
@@ -75,38 +76,53 @@ Everything is synchronous. Decoding a real build (about 10,000 characters) takes
 Returns `{ ok: true, build, declaredLength, jsonBytes }` or `{ ok: false, error }`. It never throws, whatever
 `code` is.
 
-What it accepts, like TorchOfBuilding 0.10.x:
+It reads in one of two modes, chosen with `compat`:
 
-- whitespace anywhere (codes pasted from chat are often wrapped);
-- base64url without padding, and also `=` padding or the standard `+` `/` alphabet;
-- a declared length that does not match the JSON: it is only a size hint (`declaredLength` and `jsonBytes`
-  tell you both);
-- bytes after the end of the zlib stream.
+| | Strict (default) | `{ compat: "0.10.0" }` |
+|---|---|---|
+| Matches | TorchOfBuilding after 0.10.0 | TorchOfBuilding 0.10.0 (Qt `qUncompress`) |
+| Declared length | must equal the JSON's length, and not be 0 | only a size hint (`declaredLength` and `jsonBytes` tell you both) |
+| Code length | at most `MAX_CODE_CHARS` (262,144 characters, tag included, whitespace removed), checked before decoding | no limit |
+| Build field | the object needs at least one of `BUILD_FIELDS` | not checked |
+
+Both modes:
+
+- drop whitespace anywhere (codes pasted from chat are often wrapped);
+- read URL-safe base64 only (`-` and `_`); `=` padding is accepted, `+` and `/` are refused as in Qt's URL-safe
+  mode;
+- ignore bytes after the end of the zlib stream;
+- check the Adler-32 checksum;
+- cap the JSON at 16 MiB, before inflating (declared length) and while inflating (zlib bombs stop there).
 
 What it refuses (`error`):
 
 | `error` | When |
 |---|---|
 | `not-tob1` | no `TOB1:` tag (it is case-sensitive), or not a string |
-| `bad-base64` | characters outside base64, or a length no encoder writes |
+| `too-long` | strict: the code is over `MAX_CODE_CHARS` |
+| `bad-base64` | characters outside URL-safe base64, or a length no encoder writes |
 | `too-short` | fewer than 5 bytes after decoding base64 |
-| `too-large` | declared length over the limit, or the JSON inflates past it (zlib bombs stop there) |
+| `too-large` | declared length over 16 MiB, or the JSON inflates past it |
+| `bad-length` | strict: the declared length is 0 or differs from the JSON's length |
 | `bad-zlib` | not a complete zlib stream, or a wrong Adler-32 checksum |
 | `bad-json` | not UTF-8 JSON |
 | `not-object` | JSON, but an array, string, number or `null` |
-| `not-a-build` | only with `requireBuildField`: an object with none of the build fields |
+| `not-a-build` | an object with none of the build fields (strict, or `requireBuildField: true`) |
 
 Options:
 
-- `requireBuildField` (default `false`): refuse an object that has none of `BUILD_FIELDS` (`skills`, `items`,
-  `config`, ...), as newer TorchOfBuilding versions do. The spec's own `{"name":"x"}` example is refused then.
+- `compat`: `"strict"` (default) or `"0.10.0"`, as above.
+- `requireBuildField`: refuse an object that has none of `BUILD_FIELDS` (`skills`, `items`, `config`, ...).
+  Default `true` in strict mode and `false` in `"0.10.0"` mode; set it to override either. The spec's own
+  `{"name":"x"}` example needs `requireBuildField: false` in strict mode.
 - `maxBytes` (default and maximum `MAX_JSON_BYTES`, 16 MiB): a smaller size limit.
 
 `decode<T>()` takes a type parameter if you want something other than `Build` for `build`.
 
 #### `encode(build)`
 
-Returns a code: the compact JSON, zlib level 9, a 4-byte big-endian length, base64url without padding. Throws a
+Returns a code: the compact JSON, zlib level 9, a 4-byte big-endian length, base64url without padding. A build
+whose code is over `MAX_CODE_CHARS` is still encoded, but strict readers refuse it. Throws a
 `TypeError` if `build` is not a plain object, and whatever `JSON.stringify` throws (cycles, BigInt).
 
 **Do not compare codes as strings.** Two correct encoders can write different bytes for the same build (zlib
@@ -116,7 +132,7 @@ implementations differ even at the same level). Decode both and compare the obje
 
 - `isShareCode(text)`: does it start with the tag (whitespace ignored)? It does not decode.
 - `hasBuildField(value)`: is it an object with at least one of `BUILD_FIELDS`?
-- `TAG`, `MAX_JSON_BYTES`, `BUILD_FIELDS`.
+- `TAG`, `MAX_JSON_BYTES`, `MAX_CODE_CHARS`, `BUILD_FIELDS`.
 
 ### Divinity slates
 
@@ -141,7 +157,7 @@ netherKingCells("Judgment", [4, 4], rotation, 3);        // [[4,4], [1,4], [1,1]
 | `shapeCells(shape, rotation, cell, flip?)` | The cells of a shape. `cell` is the top-left of the bounding box after `flip` (mirror, first) and `rotation` (quarter turns clockwise). `undefined` for an unknown shape. |
 | `onBoard(column, row)` | Is it a usable board cell? |
 | `placementOf(shape, cells)` | TorchOfBuilding's `{shape, rotation, flip, cell}` that covers exactly `cells`, in its search order (rotation 0-3, flip false then true). |
-| `slateCells(slate)` | The cells of a slate object from the build JSON, Nether King included. |
+| `slateCells(slate)` | The cells of a slate object from the build JSON, Nether King included. Reads it as TorchOfBuilding does: a Space Rift is always at rotation 0, and `shape: "Z"` is `S` with `flip` toggled. |
 | `netherKingCells(divinity, source, rotation?, brands?)` | Source plus one Offspring per Brand after the first. |
 | `netherKingRotation(divinity, source, current?)` | The turn of the anchor the Source sits on, else `current`. Always 0 for Contamination. |
 | `netherKingAnchors(divinity)` | The 4 anchor cells, turns 0 to 3. |
@@ -167,8 +183,8 @@ them.
 [`conformance/share-codes.json`](conformance/share-codes.json) and
 [`conformance/slates.json`](conformance/slates.json) are plain JSON, for any language. See
 [conformance/README.md](conformance/README.md). For Python, `python conformance/run.py module:decode` runs the
-share-code cases against your own decoder (with no argument it checks a small permissive decoder using stock zlib,
-which passes all of them). The files are also exported from the package:
+share-code cases against your own decoder in either mode (`--mode strict` or `--mode 0.10.0`); with no decoder
+it checks its own small one, on stock zlib, which passes all of them in both modes. The files are also exported from the package:
 
 ```js
 import cases from "tob1/conformance/share-codes.json" with { type: "json" };

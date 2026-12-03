@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (unreleased)
+
+After review by TorchOfBuilding's developer:
+
+- **Strict by default**, like TorchOfBuilding after 0.10.0: the declared length must equal the JSON's length and
+  not be 0 (`bad-length`), codes over 256K characters are refused before decoding (`too-long`, `MAX_CODE_CHARS`),
+  and an object needs a build field (`requireBuildField` now defaults to true).
+- `{ compat: "0.10.0" }` keeps the 0.10.0 reading: the declared length as a hint, no code length limit, no
+  build-field check.
+- `+` and `/` are refused in both modes (Qt's URL-safe base64 refuses them). `=` padding is still accepted.
+- `slateCells`: a Space Rift is read at rotation 0 whatever is stored, and `shape: "Z"` as `S` with `flip`
+  toggled.
+- Conformance set version 2: each case gives its result in both modes; new cases for a declared length of 0, a
+  code over 256K characters, Space Rift and Z slates; `conformance/run.py --mode`.
+
+## 0.1.0
 
 First version.
 

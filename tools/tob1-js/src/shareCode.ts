@@ -2,6 +2,8 @@
 //   [length of the JSON, uint32 big-endian][the UTF-8 JSON as a zlib stream, level 9].
 // Spec: TorchOfBuilding's share-code-format.md and build-format.md §1.
 // decode() never throws; encode() throws only for input JSON.stringify itself refuses.
+// Two reading modes: the default follows TorchOfBuilding's next version (strict); `compat: "0.10.0"` reads like
+// TorchOfBuilding 0.10.0 (Qt qUncompress: the declared length is only a hint, no build-field check).
 import { Unzlib, zlibSync } from "fflate";
 import type { Build } from "./types.js";
 
@@ -11,9 +13,15 @@ export const TAG = "TOB1:";
 /** Largest build JSON accepted, in bytes (16 MiB). Checked before and during inflation. */
 export const MAX_JSON_BYTES = 16 * 1024 * 1024;
 
+/** Longest code accepted by default, in characters (tag included, whitespace removed): 256K. Checked before decoding. */
+export const MAX_CODE_CHARS = 256 * 1024;
+
+/** Reading modes: `"strict"` (default, TorchOfBuilding after 0.10.0) or `"0.10.0"` (TorchOfBuilding 0.10.0). */
+export type Compat = "strict" | "0.10.0";
+
 /**
- * Top-level fields of a build. TorchOfBuilding refuses a code whose object has none of them
- * (build-format.md §1). Use `decode(code, { requireBuildField: true })` to apply that check.
+ * Top-level fields of a build. A code whose object has none of them is refused by default (build-format.md §1);
+ * `requireBuildField: false` or `compat: "0.10.0"` turn that check off.
  */
 export const BUILD_FIELDS = [
   "skills",
@@ -36,26 +44,30 @@ export const BUILD_FIELDS = [
 export type DecodeError =
   /** Does not start with `TOB1:` (after whitespace is removed). */
   | "not-tob1"
-  /** Not base64url text, or a length no base64 encoder writes. */
+  /** Longer than `MAX_CODE_CHARS` (strict mode only). */
+  | "too-long"
+  /** Not base64url text (the standard alphabet's + and / are refused too), or a length no encoder writes. */
   | "bad-base64"
   /** Fewer than 5 bytes: no room for the length and a zlib stream. */
   | "too-short"
   /** The declared length, or the inflated JSON, is over the size limit. */
   | "too-large"
+  /** Strict mode: the declared length is 0 or differs from the inflated JSON's length. */
+  | "bad-length"
   /** Not a complete zlib stream. */
   | "bad-zlib"
   /** Not UTF-8 JSON. */
   | "bad-json"
   /** JSON, but not an object (array, string, number, null...). */
   | "not-object"
-  /** An object without any build field; only with `requireBuildField`. */
+  /** An object without any build field (not with `requireBuildField: false` or `compat: "0.10.0"`). */
   | "not-a-build";
 
 export type DecodeResult<T = Build> =
   | {
       ok: true;
       build: T;
-      /** The length the code declares. Only a hint: it may differ from `jsonBytes`. */
+      /** The length the code declares. Equal to `jsonBytes` in strict mode; only a hint in "0.10.0" mode. */
       declaredLength: number;
       /** The real length of the inflated JSON, in bytes. */
       jsonBytes: number;
@@ -63,7 +75,15 @@ export type DecodeResult<T = Build> =
   | { ok: false; error: DecodeError };
 
 export interface DecodeOptions {
-  /** Refuse an object that has none of `BUILD_FIELDS`, like TorchOfBuilding's newer versions. Default false. */
+  /**
+   * `"strict"` (default): like TorchOfBuilding after 0.10.0. The declared length must equal the JSON's length
+   * (and not be 0), the code must be at most `MAX_CODE_CHARS` long, and the object must have a build field.
+   * `"0.10.0"`: like TorchOfBuilding 0.10.0. The declared length is only a hint, no code length limit, and no
+   * build-field check unless `requireBuildField` is set.
+   * Both modes ignore bytes after the zlib stream, refuse + and / in the base64, and cap the JSON at 16 MiB.
+   */
+  compat?: Compat;
+  /** Refuse an object that has none of `BUILD_FIELDS`. Default: true in strict mode, false in "0.10.0" mode. */
   requireBuildField?: boolean;
   /** Size limit in bytes for the JSON. Default and maximum: `MAX_JSON_BYTES`. */
   maxBytes?: number;
@@ -80,15 +100,13 @@ export const hasBuildField = (value: unknown): boolean =>
   !Array.isArray(value) &&
   BUILD_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(value, f));
 
-// The URL-safe alphabet; the standard one (+ /) and trailing "=" padding are accepted too, as the spec's sample
-// decoders do.
-const B64URL = /^[A-Za-z0-9_+/-]*$/;
+// The URL-safe alphabet only: Qt's URL-safe mode, which TorchOfBuilding uses, refuses + and /. Trailing "="
+// padding is accepted.
+const B64URL = /^[A-Za-z0-9_-]*$/;
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const B64_INDEX = (() => {
   const t = new Int16Array(128).fill(-1);
   for (let i = 0; i < B64.length; i++) t[B64.charCodeAt(i)] = i;
-  t[43] = 62; // +
-  t[47] = 63; // /
   return t;
 })();
 
@@ -159,8 +177,8 @@ const hasChecksum = (data: Uint8Array, out: Uint8Array): boolean => {
 };
 
 // Inflate in small steps and stop as soon as the output passes `max`: a zlib bomb (a few KB that inflate to
-// gigabytes) stops one step after the limit. Like TorchOfBuilding (Qt's qUncompress), the declared length is
-// only a size hint, and bytes after the end of the zlib stream are ignored.
+// gigabytes) stops one step after the limit. Like TorchOfBuilding (Qt's qUncompress), bytes after the end of the
+// zlib stream are ignored.
 const inflateBounded = (
   data: Uint8Array,
   hint: number,
@@ -205,13 +223,19 @@ const inflateBounded = (
 /**
  * Decode a TOB1 share code into the build object it holds. Never throws.
  *
- * Permissive like TorchOfBuilding: whitespace anywhere is dropped, the declared length is only a hint, and bytes
- * after the zlib stream are ignored. Safe: the declared length and the inflated size are both capped, and the
- * result is always a plain JSON object.
+ * Whitespace anywhere is dropped and bytes after the zlib stream are ignored. By default it is as strict as
+ * TorchOfBuilding after 0.10.0 (exact declared length, at most 256K characters, a build field required);
+ * `{ compat: "0.10.0" }` reads like 0.10.0. Safe in both modes: the declared length and the inflated size are
+ * capped, and the result is always a plain JSON object.
  */
 export function decode<T = Build>(code: string, options: DecodeOptions = {}): DecodeResult<T> {
   if (typeof code !== "string") return { ok: false, error: "not-tob1" };
+  const strict = options.compat !== "0.10.0";
+  const requireBuildField = options.requireBuildField ?? strict;
   const max = Math.min(options.maxBytes ?? MAX_JSON_BYTES, MAX_JSON_BYTES);
+  // Cheap bound before copying a huge string: whitespace can only make it longer.
+  if (strict && code.length > MAX_CODE_CHARS && code.replace(/\s+/g, "").length > MAX_CODE_CHARS)
+    return { ok: false, error: isShareCode(code) ? "too-long" : "not-tob1" };
   const compact = code.replace(/\s+/g, "");
   if (!compact.startsWith(TAG)) return { ok: false, error: "not-tob1" };
   const raw = fromB64Url(compact.slice(TAG.length));
@@ -219,8 +243,10 @@ export function decode<T = Build>(code: string, options: DecodeOptions = {}): De
   if (raw.length < 5) return { ok: false, error: "too-short" };
   const declaredLength = new DataView(raw.buffer, raw.byteOffset, raw.byteLength).getUint32(0, false);
   if (declaredLength > max) return { ok: false, error: "too-large" };
+  if (strict && declaredLength === 0) return { ok: false, error: "bad-length" };
   const text = inflateBounded(raw.subarray(4), declaredLength, max);
   if (text === "too-large" || text === "bad-zlib") return { ok: false, error: text };
+  if (strict && text.length !== declaredLength) return { ok: false, error: "bad-length" };
   let build: unknown;
   try {
     build = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(text));
@@ -229,7 +255,7 @@ export function decode<T = Build>(code: string, options: DecodeOptions = {}): De
   }
   if (typeof build !== "object" || build === null || Array.isArray(build))
     return { ok: false, error: "not-object" };
-  if (options.requireBuildField === true && !hasBuildField(build))
+  if (requireBuildField && !hasBuildField(build))
     return { ok: false, error: "not-a-build" };
   return { ok: true, build: build as T, declaredLength, jsonBytes: text.length };
 }
@@ -238,7 +264,8 @@ export function decode<T = Build>(code: string, options: DecodeOptions = {}): De
  * Encode a build object as a TOB1 share code (compact JSON, zlib level 9).
  *
  * Two correct encoders can write different codes for the same build (zlib implementations differ), so compare
- * decoded objects, never code strings. Throws a TypeError if `build` is not a plain object, and whatever
+ * decoded objects, never code strings. A build whose code passes `MAX_CODE_CHARS` is still encoded, but strict
+ * readers refuse it. Throws a TypeError if `build` is not a plain object, and whatever
  * JSON.stringify throws (cycles, BigInt).
  */
 export function encode(build: object): string {

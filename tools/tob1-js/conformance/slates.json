@@ -1,6 +1,6 @@
 {
  "format": "tob1-conformance/slates",
- "version": 1,
+ "version": 2,
  "about": [
   "Cells are [column, row], 0-based, column 0 on the left and row 0 at the top. Compare cell lists as sets.",
   "Cases with source 'spec' are the examples of TorchOfBuilding's slate-placement.md; 'derived' cases follow its rules and were not checked in TorchOfBuilding itself."
@@ -695,6 +695,209 @@
    "394006": "Banishment"
   }
  },
+ "slateCells": [
+  {
+   "slate": {
+    "kind": "legendary",
+    "shape": "Space Rift",
+    "rotation": 1,
+    "cell": [
+     2,
+     0
+    ]
+   },
+   "cells": [
+    [
+     2,
+     0
+    ],
+    [
+     2,
+     1
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     4
+    ],
+    [
+     2,
+     5
+    ]
+   ],
+   "note": "a Space Rift is read at rotation 0 whatever is stored"
+  },
+  {
+   "slate": {
+    "kind": "legendary",
+    "shape": "Space Rift",
+    "rotation": 3,
+    "flip": false,
+    "cell": [
+     3,
+     0
+    ]
+   },
+   "cells": [
+    [
+     3,
+     0
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     3,
+     5
+    ]
+   ],
+   "note": "a Space Rift is read at rotation 0 whatever is stored"
+  },
+  {
+   "slate": {
+    "kind": "god",
+    "shape": "Z",
+    "rotation": 0,
+    "flip": false,
+    "cell": [
+     1,
+     2
+    ]
+   },
+   "cells": [
+    [
+     2,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "note": "Z is S with flip toggled"
+  },
+  {
+   "slate": {
+    "kind": "god",
+    "shape": "Z",
+    "rotation": 0,
+    "flip": true,
+    "cell": [
+     1,
+     2
+    ]
+   },
+   "cells": [
+    [
+     2,
+     2
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     3
+    ]
+   ],
+   "note": "Z is S with flip toggled"
+  },
+  {
+   "slate": {
+    "kind": "god",
+    "shape": "Z",
+    "rotation": 1,
+    "flip": false,
+    "cell": [
+     2,
+     1
+    ]
+   },
+   "cells": [
+    [
+     3,
+     2
+    ],
+    [
+     3,
+     1
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     2,
+     2
+    ]
+   ],
+   "note": "Z is S with flip toggled"
+  },
+  {
+   "slate": {
+    "kind": "god",
+    "shape": "L",
+    "rotation": 1,
+    "flip": true,
+    "cell": [
+     2,
+     1
+    ]
+   },
+   "cells": [
+    [
+     2,
+     1
+    ],
+    [
+     2,
+     2
+    ],
+    [
+     3,
+     2
+    ],
+    [
+     4,
+     2
+    ]
+   ],
+   "note": "spec example, through slateCells"
+  }
+ ],
  "gameLog": [
   {
    "index": 34,

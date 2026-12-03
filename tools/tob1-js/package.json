@@ -1,6 +1,6 @@
 {
   "name": "tob1",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Read and write TOB1 build share codes (TorchOfBuilding, TLI Companion, tli-dps-calc) for Torchlight: Infinite, with Divinity slate placement and a conformance test set.",
   "license": "MIT",

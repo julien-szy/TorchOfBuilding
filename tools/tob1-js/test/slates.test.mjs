@@ -42,6 +42,11 @@ describe("conformance: slates", () => {
       sameCells(slateCells({ kind: "god", shape: s.shape, rotation: s.rotation, flip: s.flip, cell: s.cell }), s.cells);
     });
 
+  for (const s of conf.slateCells)
+    it(`reads ${JSON.stringify(s.slate)}: ${s.note}`, () => {
+      sameCells(slateCells(s.slate), s.cells);
+    });
+
   it("turns Nether King anchors about the board centre", () => {
     for (const [d, anchors] of Object.entries(conf.netherKing.anchors)) assert.deepEqual(netherKingAnchors(d), anchors, d);
   });

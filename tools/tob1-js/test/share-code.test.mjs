@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, it } from "node:test";
-import { BUILD_FIELDS, MAX_JSON_BYTES, decode, encode, hasBuildField, isShareCode } from "../dist/index.js";
+import { BUILD_FIELDS, MAX_CODE_CHARS, MAX_JSON_BYTES, decode, encode, hasBuildField, isShareCode } from "../dist/index.js";
 
 const conformance = JSON.parse(readFileSync(new URL("../conformance/share-codes.json", import.meta.url), "utf8"));
 
@@ -12,25 +12,31 @@ const rawBytes = (code) => {
   return Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
 };
 
-describe("conformance: share codes", () => {
-  for (const c of conformance.cases) {
-    it(`${c.expect}s ${c.id}: ${c.description}`, () => {
-      const r = decode(c.code);
-      if (c.expect === "accept") {
-        assert.equal(r.ok, true, r.ok ? "" : r.error);
-        assert.deepEqual(r.build, c.build);
-      } else {
-        assert.deepEqual(r, { ok: false, error: c.error });
-      }
-    });
-  }
+const MODES = { strict: {}, "0.10.0": { compat: "0.10.0" } };
 
-  it("applies requireBuildField", () => {
-    for (const c of conformance.cases.filter((x) => x.expect === "accept")) {
-      const r = decode(c.code, { requireBuildField: true });
-      if (c.requireBuildField === "reject") assert.deepEqual(r, { ok: false, error: "not-a-build" }, c.id);
-      else assert.equal(r.ok, true, c.id);
+describe("conformance: share codes", () => {
+  for (const [mode, options] of Object.entries(MODES))
+    for (const c of conformance.cases) {
+      const want = c[mode];
+      it(`${mode}: ${want.expect}s ${c.id}: ${c.description}`, () => {
+        const r = decode(c.code, options);
+        if (want.expect === "accept") {
+          assert.equal(r.ok, true, r.ok ? "" : r.error);
+          assert.deepEqual(r.build, c.build);
+        } else {
+          assert.deepEqual(r, { ok: false, error: want.error });
+        }
+      });
     }
+
+  it("accepts the spec example in strict mode with the build-field check off", () => {
+    for (const c of conformance.cases.filter((x) => x.withoutBuildFieldCheck))
+      assert.equal(decode(c.code, { requireBuildField: false }).ok, c.withoutBuildFieldCheck === "accept", c.id);
+  });
+
+  it("applies requireBuildField in 0.10.0 mode when asked", () => {
+    const spec = conformance.cases.find((x) => x.id === "spec-example");
+    assert.deepEqual(decode(spec.code, { compat: "0.10.0", requireBuildField: true }), { ok: false, error: "not-a-build" });
   });
 
   it("lists the same build fields as the library", () => {
@@ -39,8 +45,8 @@ describe("conformance: share codes", () => {
 
   // Compare decoded objects, never codes: another encoder may write other bytes for the same build.
   it("re-encodes every accepted build to a code that decodes to the same object", () => {
-    for (const c of conformance.cases.filter((x) => x.expect === "accept")) {
-      const r = decode(encode(c.build));
+    for (const c of conformance.cases.filter((x) => x.build !== undefined)) {
+      const r = decode(encode(c.build), { compat: "0.10.0" });
       assert.equal(r.ok, true, c.id);
       assert.deepEqual(r.build, c.build, c.id);
     }
@@ -100,10 +106,20 @@ describe("decode", () => {
 
   it("honours a smaller maxBytes, never a larger one", () => {
     const code = encode({ skills: {}, pad: "x".repeat(2000) });
+    assert.equal(decode(code).ok, true);
     assert.deepEqual(decode(code, { maxBytes: 1000 }), { ok: false, error: "too-large" });
     assert.equal(decode(code, { maxBytes: 5000 }).ok, true);
     const bomb = conformance.cases.find((c) => c.id === "zlib-bomb").code;
     assert.deepEqual(decode(bomb, { maxBytes: MAX_JSON_BYTES * 4 }), { ok: false, error: "too-large" });
+  });
+
+  it("refuses a code over MAX_CODE_CHARS before decoding it, in strict mode only", () => {
+    const long = `TOB1:${"A".repeat(MAX_CODE_CHARS)}`;
+    assert.deepEqual(decode(long), { ok: false, error: "too-long" });
+    assert.notEqual(decode(long, { compat: "0.10.0" }).error, "too-long");
+    // Whitespace does not count.
+    const code = encode({ skills: {} });
+    assert.equal(decode(code + " ".repeat(MAX_CODE_CHARS)).ok, true);
   });
 
   it("stops a zlib bomb quickly", () => {
@@ -155,7 +171,7 @@ describe("TorchOfBuilding's two-loadout fixture", () => {
 describe("CommonJS build", () => {
   it("exposes the same API through require()", () => {
     const cjs = createRequire(import.meta.url)("../dist/index.cjs");
-    assert.deepEqual(cjs.decode("TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU").build, { name: "x" });
+    assert.deepEqual(cjs.decode("TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU", { requireBuildField: false }).build, { name: "x" });
     assert.equal(typeof cjs.fromGameLog, "function");
   });
 });
