@@ -1,0 +1,202 @@
+# tob1
+
+Read and write **TOB1 share codes**, the build codes for Torchlight: Infinite that
+[TorchOfBuilding](https://github.com/tlidpscalc/TorchOfBuilding), TLI Companion's build planner and tli-dps-calc
+use to move builds between them.
+
+```
+TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU   →   {"name":"x"}
+```
+
+- `decode` / `encode`, as permissive as TorchOfBuilding and safe against hostile codes. Never throws.
+- Divinity slate placement: board cells from `shape` / `cell` / `rotation` / `flip`, Nether King slates, and
+  slates read from the game log.
+- TypeScript types for the build JSON.
+- A [conformance test set](conformance/) in plain JSON that any TOB1 implementation, in any language, can run.
+
+Works in Node 18+ and in browsers. ESM and CommonJS, with type definitions. One small dependency:
+[fflate](https://github.com/101arrowz/fflate).
+
+The format is defined by TorchOfBuilding's own documents, written by its developer: `share-code-format.md` (the
+bytes), `build-format.md` (the build JSON) and `slate-placement.md` (the slate board). This library is an
+independent JavaScript implementation written from those documents: it shares no code with the C++ app.
+
+## Status
+
+This folder, `tools/tob1-js`, sits in TorchOfBuilding's repository but is separate from the app: the C++ build
+does not use it, and it has its own `package.json` and tests. Version 0.1.0, not yet on npm. Until it is, build it
+here (`npm install && npm run build`) and depend on the folder (`"tob1": "file:path/to/tools/tob1-js"`), or copy
+the conformance files you need.
+
+Once published:
+
+```sh
+npm install tob1
+```
+
+## Usage
+
+```ts
+import { decode, encode } from "tob1";
+
+const result = decode(pastedText);
+if (result.ok) {
+  console.log(result.build.character_level, result.build.skills?.main);
+} else {
+  console.log("Not a build code:", result.error); // "not-tob1", "bad-base64", "too-large", ...
+}
+
+const code = encode({ schema: 1, skills: {}, items: [], config: { flags: [], vars: {} } });
+```
+
+CommonJS works the same way:
+
+```js
+const { decode, encode } = require("tob1");
+```
+
+In the browser, through any bundler (Vite, webpack, esbuild...), or straight from a CDN:
+
+```html
+<script type="module">
+  import { decode } from "https://esm.sh/tob1";
+  console.log(decode("TOB1:AAAADHjaq1bKS8xNVbJSqlCqBQAZxQPU"));
+</script>
+```
+
+Everything is synchronous. Decoding a real build (about 10,000 characters) takes a few milliseconds.
+
+## API
+
+### Share codes
+
+#### `decode(code, options?)`
+
+Returns `{ ok: true, build, declaredLength, jsonBytes }` or `{ ok: false, error }`. It never throws, whatever
+`code` is.
+
+What it accepts, like TorchOfBuilding 0.10.x:
+
+- whitespace anywhere (codes pasted from chat are often wrapped);
+- base64url without padding, and also `=` padding or the standard `+` `/` alphabet;
+- a declared length that does not match the JSON: it is only a size hint (`declaredLength` and `jsonBytes`
+  tell you both);
+- bytes after the end of the zlib stream.
+
+What it refuses (`error`):
+
+| `error` | When |
+|---|---|
+| `not-tob1` | no `TOB1:` tag (it is case-sensitive), or not a string |
+| `bad-base64` | characters outside base64, or a length no encoder writes |
+| `too-short` | fewer than 5 bytes after decoding base64 |
+| `too-large` | declared length over the limit, or the JSON inflates past it (zlib bombs stop there) |
+| `bad-zlib` | not a complete zlib stream, or a wrong Adler-32 checksum |
+| `bad-json` | not UTF-8 JSON |
+| `not-object` | JSON, but an array, string, number or `null` |
+| `not-a-build` | only with `requireBuildField`: an object with none of the build fields |
+
+Options:
+
+- `requireBuildField` (default `false`): refuse an object that has none of `BUILD_FIELDS` (`skills`, `items`,
+  `config`, ...), as newer TorchOfBuilding versions do. The spec's own `{"name":"x"}` example is refused then.
+- `maxBytes` (default and maximum `MAX_JSON_BYTES`, 16 MiB): a smaller size limit.
+
+`decode<T>()` takes a type parameter if you want something other than `Build` for `build`.
+
+#### `encode(build)`
+
+Returns a code: the compact JSON, zlib level 9, a 4-byte big-endian length, base64url without padding. Throws a
+`TypeError` if `build` is not a plain object, and whatever `JSON.stringify` throws (cycles, BigInt).
+
+**Do not compare codes as strings.** Two correct encoders can write different bytes for the same build (zlib
+implementations differ even at the same level). Decode both and compare the objects.
+
+#### Helpers
+
+- `isShareCode(text)`: does it start with the tag (whitespace ignored)? It does not decode.
+- `hasBuildField(value)`: is it an object with at least one of `BUILD_FIELDS`?
+- `TAG`, `MAX_JSON_BYTES`, `BUILD_FIELDS`.
+
+### Divinity slates
+
+Cells are `[column, row]`, 0-based, column 0 on the left and row 0 at the top, as in the build JSON. The board
+is 6 × 6 with rows of 2, 4, 6, 6, 4, 2 usable cells, centred.
+
+```ts
+import { shapeCells, onBoard, slateCells, fromGameLog, netherKingCells, netherKingRotation } from "tob1";
+
+shapeCells("L", 1, [2, 1], false); // [[4,1], [3,1], [2,1], [2,2]]  (order not significant)
+onBoard(0, 0);                     // false: row 0 has only columns 2-3
+slateCells(build.slates[0]);       // cells of a slate from the JSON, undefined if not placed
+
+fromGameLog(34, 1030, 1);          // { shape: "L", rotation: 2, flip: true, cell: [2, 3] }
+
+const rotation = netherKingRotation("Judgment", [4, 4]); // 3: the Source sits on the turn-3 anchor
+netherKingCells("Judgment", [4, 4], rotation, 3);        // [[4,4], [1,4], [1,1]]
+```
+
+| Function | What it does |
+|---|---|
+| `shapeCells(shape, rotation, cell, flip?)` | The cells of a shape. `cell` is the top-left of the bounding box after `flip` (mirror, first) and `rotation` (quarter turns clockwise). `undefined` for an unknown shape. |
+| `onBoard(column, row)` | Is it a usable board cell? |
+| `placementOf(shape, cells)` | TorchOfBuilding's `{shape, rotation, flip, cell}` that covers exactly `cells`, in its search order (rotation 0-3, flip false then true). |
+| `slateCells(slate)` | The cells of a slate object from the build JSON, Nether King included. |
+| `netherKingCells(divinity, source, rotation?, brands?)` | Source plus one Offspring per Brand after the first. |
+| `netherKingRotation(divinity, source, current?)` | The turn of the anchor the Source sits on, else `current`. Always 0 for Contamination. |
+| `netherKingAnchors(divinity)` | The 4 anchor cells, turns 0 to 3. |
+| `gameIndexCell(index)` | The game log's `Index` as a cell (11 is `[0, 0]`). |
+| `gameCells(index, shapeId, direction)` | The cells of a slate from the game log. |
+| `fromGameLog(index, shapeId, direction)` | Its placement in the build JSON. |
+
+Tables: `SHAPES`, `SHAPE_NAMES`, `GOD_SHAPES`, `NETHER_KING`, `NETHER_KING_BASE_IDS` (game BaseId → divinity),
+`GAME_SHAPES`.
+
+This library does not decide whether a slate *counts* (overlaps, per-kind caps on the board): that is the
+planner's game logic.
+
+### Types
+
+`Build` and its parts (`Skills`, `Skill`, `Support`, `Item`, `Craft`, `TalentPage`, `Prism`, `Pactspirit`,
+`Slate`, `HeroMemory`, `Follower`, `Config`, `Loadouts`...) follow `build-format.md`. Every field is optional and
+every object accepts unknown keys, because readers should ignore fields they do not know and writers should keep
+them.
+
+## Conformance tests
+
+[`conformance/share-codes.json`](conformance/share-codes.json) and
+[`conformance/slates.json`](conformance/slates.json) are plain JSON, for any language. See
+[conformance/README.md](conformance/README.md). For Python, `python conformance/run.py module:decode` runs the
+share-code cases against your own decoder (with no argument it checks a small permissive decoder using stock zlib,
+which passes all of them). The files are also exported from the package:
+
+```js
+import cases from "tob1/conformance/share-codes.json" with { type: "json" };
+```
+
+## What this library does not do
+
+- **Map a build to your planner's model.** It gives you the JSON object; turning `items`, `talents`, `slates`,
+  etc. into your own data (and back) is your planner's work, as is knowing skill, item or talent names.
+- **Validate the build.** It checks that the code holds a JSON object, not that the fields make sense. The
+  types describe the format; nothing checks them at run time.
+- **Compute anything** (damage, defences, which slates count).
+- **Canonicalise codes.** The same build can have several valid codes.
+
+## Development
+
+```sh
+cd tools/tob1-js
+npm install
+npm test            # builds, then runs the tests against dist/
+npm run typecheck
+npm run conformance # rewrites conformance/*.json (codes packed with Node's zlib, not this library)
+```
+
+TorchOfBuilding's two-loadout test build is not shipped here. To run the tests on it, put `two_loadouts.json` and
+`two_loadouts.tob1.txt` in a folder and set `TOB1_FIXTURE_DIR` to it.
+
+## License
+
+This folder is MIT, © Snoopiisz (see `LICENSE` here); the rest of the repository keeps its own GPL-3.0 licence.
+TOB1 and the build format are TorchOfBuilding's; this is an independent implementation of their description.
